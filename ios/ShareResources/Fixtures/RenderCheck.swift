@@ -35,7 +35,10 @@ struct RenderCheck {
 
         try await verifyRasterFitting()
         let arguments = CommandLine.arguments
-        if arguments.count == 3 {
+        let textPreviewDirectory = arguments.count == 3 && arguments[1] == "--text-previews"
+            ? URL(fileURLWithPath: arguments[2], isDirectory: true) : nil
+        try await TextRenderCheck.verify(previewDirectory: textPreviewDirectory)
+        if arguments.count == 3 && textPreviewDirectory == nil {
             try await verifyPrivateRaster(inputPath: arguments[1], outputPath: arguments[2])
         }
         if arguments.contains("--stress") {
@@ -71,7 +74,7 @@ struct RenderCheck {
         return item
     }
 
-    private static func document(_ data: Data, stock: LabelStock, pages: Int) throws -> PDFDocument {
+    static func document(_ data: Data, stock: LabelStock, pages: Int) throws -> PDFDocument {
         guard let pdf = PDFDocument(data: data), pdf.pageCount == pages else { throw CheckFailed.failed }
         for index in 0..<pages {
             guard let page = pdf.page(at: index) else { throw CheckFailed.failed }
@@ -83,13 +86,16 @@ struct RenderCheck {
     }
 
     @MainActor
-    private static func rasterized(_ page: PDFPage, stock: LabelStock) -> UIImage {
+    static func rasterized(_ page: PDFPage, stock: LabelStock) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 203 / 72
         format.opaque = true
-        return UIGraphicsImageRenderer(bounds: stock.pageBounds, format: format).image { context in
+        let sheet = stock.pageBounds
+        let rasterSize = CGSize(width: ceil(sheet.width * format.scale) / format.scale,
+                                height: ceil(sheet.height * format.scale) / format.scale)
+        return UIGraphicsImageRenderer(size: rasterSize, format: format).image { context in
             context.cgContext.setFillColor(UIColor.white.cgColor)
-            context.cgContext.fill(stock.pageBounds)
+            context.cgContext.fill(CGRect(origin: .zero, size: rasterSize))
             context.cgContext.translateBy(x: 0, y: stock.pageBounds.height)
             context.cgContext.scaleBy(x: 1, y: -1)
             page.draw(with: .mediaBox, to: context.cgContext)
@@ -332,14 +338,14 @@ extension RenderCheck {
         let rearranged: Bool
     }
 
-    private static func check(_ succeeded: Bool, line: UInt = #line) throws {
+    static func check(_ succeeded: Bool, file: StaticString = #fileID, line: UInt = #line) throws {
         guard succeeded else {
-            print("Render check failed at line \(line)")
+            FileHandle.standardError.write(Data("Render check failed at \(file):\(line)\n".utf8))
             throw CheckFailed.failed
         }
     }
 
-    private enum CheckFailed: Error {
+    enum CheckFailed: Error {
         case failed
     }
 }

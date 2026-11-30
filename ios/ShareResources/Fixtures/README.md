@@ -10,7 +10,9 @@ Run the extraction checks with `node --test ios/ShareResources/Fixtures/preview.
 sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
 fixture_build=$(mktemp -d)
 xcrun swiftc -swift-version 6 -sdk "$sdk" -target arm64-apple-ios17.0-simulator \
-    ios/Shared/*.swift ios/ShareResources/Fixtures/RenderCheck.swift \
+    ios/Shared/*.swift ios/ShareResources/Fixtures/*.swift \
     -o "$fixture_build/LabelRenderCheck"
 xcrun simctl spawn "$SIMULATOR_UDID" "$fixture_build/LabelRenderCheck"
 ```
+
+Pass `--text-previews` and an existing output directory after the executable to save the typed labels as PDFs and 203 dpi PNGs.
