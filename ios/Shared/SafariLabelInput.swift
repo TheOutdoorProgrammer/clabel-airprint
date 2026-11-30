@@ -40,6 +40,20 @@ enum SafariLabelInput: Sendable {
         }
     }
 
+    var supportsFitToLabel: Bool {
+        switch self {
+        case .previewImage:
+            return true
+        case .media(let media):
+            return media.contains { item in
+                if case .image = item { return true }
+                return false
+            }
+        case .cards:
+            return false
+        }
+    }
+
     case media([Media])
     case previewImage(Data)
     case cards([Card])

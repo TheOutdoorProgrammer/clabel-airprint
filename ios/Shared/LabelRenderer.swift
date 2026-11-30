@@ -28,11 +28,31 @@ enum LabelRenderer {
         let height: CGFloat
     }
 
-    @MainActor
-    static func makePDF(from input: SafariLabelInput, stock: LabelStock) async throws -> Data {
+    private struct Layout {
+        let bounds: CGRect
+        let printable: CGRect
+        let fitWhitespace: Bool
+    }
+
+    static func makePDF(
+        from input: SafariLabelInput, stock: LabelStock, fitWhitespace: Bool = true
+    ) async throws -> Data {
+        let worker = Task.detached(priority: .userInitiated) {
+            try renderPDF(from: input, stock: stock, fitWhitespace: fitWhitespace)
+        }
+        return try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+    }
+
+    private static func renderPDF(from input: SafariLabelInput, stock: LabelStock, fitWhitespace: Bool) throws -> Data {
+        try Task.checkCancellation()
         let pages = try pages(for: input)
         let bounds = stock.pageBounds
         let printable = bounds.insetBy(dx: 72 / 25.4, dy: 72 / 25.4)
+        let layout = Layout(bounds: bounds, printable: printable, fitWhitespace: fitWhitespace)
         let format = UIGraphicsPDFRendererFormat()
         format.documentInfo = [kCGPDFContextTitle as String: "Labels"]
         let renderer = UIGraphicsPDFRenderer(bounds: bounds, format: format)
@@ -40,15 +60,17 @@ enum LabelRenderer {
         var rendered = true
         let data = renderer.pdfData { context in
             for page in pages {
+                if Task.isCancelled { break }
                 context.beginPage()
                 context.cgContext.setFillColor(UIColor.white.cgColor)
                 context.cgContext.fill(bounds)
                 rendered = autoreleasepool {
-                    draw(page, in: printable, on: bounds, context: context.cgContext, qrContext: qrContext)
+                    draw(page, layout: layout, context: context.cgContext, qrContext: qrContext)
                 }
                 if !rendered { break }
             }
         }
+        try Task.checkCancellation()
         guard rendered else { throw LabelContentError.renderingFailed }
         return data
     }
@@ -65,6 +87,7 @@ enum LabelRenderer {
             guard !media.isEmpty else { throw LabelContentError.invalidAttachment }
             var pages: [Page] = []
             for item in media {
+                try Task.checkCancellation()
                 switch item {
                 case .image(let data):
                     pages.append(try imagePage(from: data))
@@ -104,10 +127,11 @@ enum LabelRenderer {
         }
     }
 
-    @MainActor
     private static func draw(
-        _ page: Page, in printable: CGRect, on bounds: CGRect, context: CGContext, qrContext: CIContext
+        _ page: Page, layout: Layout, context: CGContext, qrContext: CIContext
     ) -> Bool {
+        let bounds = layout.bounds
+        let printable = layout.printable
         switch page {
         case .image(let source):
             let options = [
@@ -116,11 +140,17 @@ enum LabelRenderer {
                 kCGImageSourceThumbnailMaxPixelSize: 1200
             ] as CFDictionary
             guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return false }
+            context.interpolationQuality = .none
+            if layout.fitWhitespace, let placement = RasterLabelFitting.placement(
+                for: image, in: printable, on: bounds, qrContext: qrContext
+            ) {
+                UIImage(cgImage: placement.image).draw(in: placement.destination)
+                return true
+            }
             let output = UIImage(cgImage: image)
             let scale = min(printable.width / output.size.width, printable.height / output.size.height)
             let width = output.size.width * scale
             let height = output.size.height * scale
-            context.interpolationQuality = .none
             output.draw(in: CGRect(x: printable.midX - width / 2, y: printable.midY - height / 2,
                                    width: width, height: height))
         case .pdf(let document, let index):
@@ -141,7 +171,6 @@ enum LabelRenderer {
         return true
     }
 
-    @MainActor
     private static func drawCard(
         _ card: SafariLabelInput.Card, in printable: CGRect, context: CGContext, qrContext: CIContext
     ) -> Bool {
@@ -167,7 +196,6 @@ enum LabelRenderer {
         return true
     }
 
-    @MainActor
     private static func drawQRCode(_ target: String, in box: CGRect, context: CGContext, qrContext: CIContext) -> Bool {
         guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return false }
         filter.setValue(Data(target.utf8), forKey: "inputMessage")
@@ -186,7 +214,6 @@ enum LabelRenderer {
         return true
     }
 
-    @MainActor
     private static func drawText(_ lines: [SafariLabelInput.LabelLine], in box: CGRect, portrait: Bool) {
         let titleSize: CGFloat = portrait ? 11 : 8.5
         let bodySize: CGFloat = portrait ? 9 : 7.5
