@@ -13,6 +13,8 @@ final class SafariShareTests: XCTestCase {
 
         let preview = safari.staticTexts["labelPreview"]
         XCTAssertTrue(preview.waitForExistence(timeout: 15), safari.debugDescription)
+        verifyFitPreference(in: safari)
+        verifyStockChange(in: safari)
         let choosePrinter = safari.buttons["choosePrinter"]
         XCTAssertTrue(choosePrinter.isHittable)
         capture(safari, name: "Label preview")
@@ -34,6 +36,44 @@ final class SafariShareTests: XCTestCase {
         XCTAssertTrue(preview.waitForExistence(timeout: 5))
     }
 
+    private func verifyFitPreference(in safari: XCUIApplication) {
+        let fit = safari.switches["fitToLabel"]
+        let image = safari.images["labelImage"]
+        XCTAssertTrue(fit.waitForExistence(timeout: 5), safari.debugDescription)
+        if fit.value as? String == "0" {
+            fit.tap()
+        }
+        XCTAssertEqual(fit.value as? String, "1")
+        XCTAssertTrue(image.waitForExistence(timeout: 5))
+        let fitted = image.screenshot().pngRepresentation
+
+        fit.tap()
+        XCTAssertEqual(fit.value as? String, "0")
+        XCTAssertTrue(image.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(fitted, image.screenshot().pngRepresentation)
+
+        safari.navigationBars["Print Label"].buttons["Cancel"].tap()
+        if !safari.collectionViews["activityCollectionView"].exists {
+            openShareSheet(in: safari)
+        }
+        choosePrintLabel(in: safari)
+        XCTAssertTrue(fit.waitForExistence(timeout: 10))
+        XCTAssertEqual(fit.value as? String, "0")
+        fit.tap()
+        XCTAssertEqual(fit.value as? String, "1")
+    }
+
+    private func verifyStockChange(in safari: XCUIApplication) {
+        let image = safari.images["labelImage"]
+        XCTAssertTrue(image.waitForExistence(timeout: 5))
+        let original = image.screenshot().pngRepresentation
+
+        safari.buttons["labelStock"].tap()
+        safari.buttons["50 × 80 mm"].tap()
+        XCTAssertTrue(image.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(original, image.screenshot().pngRepresentation)
+    }
+
     private func openShareSheet(in safari: XCUIApplication) {
         let welcomeTip = safari.staticTexts.containing(
             NSPredicate(format: "label CONTAINS %@", "View Bookmarks, Share Menu")
@@ -51,7 +91,11 @@ final class SafariShareTests: XCTestCase {
         if !share.waitForExistence(timeout: 3) || !share.isHittable {
             let menu = safari.buttons.matching(NSPredicate(format: "label IN %@", ["More", "More Controls"])).firstMatch
             XCTAssertTrue(menu.waitForExistence(timeout: 8), safari.debugDescription)
-            menu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            // On first launch Safari can consume the first tap to dismiss its toolbar tip.
+            for _ in 0..<2 where !share.isHittable {
+                menu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                if share.waitForExistence(timeout: 2), share.isHittable { break }
+            }
         }
         XCTAssertTrue(share.waitForExistence(timeout: 5), safari.debugDescription)
         share.tap()

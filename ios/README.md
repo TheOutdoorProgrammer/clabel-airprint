@@ -6,6 +6,9 @@ Open the item’s label in Homebox and tap **Share → Print Label**.
 Choose the stock loaded in your printer, check the preview, and tap **Choose Printer**.
 The default is 40 × 30 mm.
 The extension also supports 50 × 30 mm and 50 × 80 mm.
+**Fit to label** trims blank margins from Homebox preview images and shared label images.
+It starts on, and the extension remembers your choice on this device.
+Turn it off to preserve the image’s original margins.
 Confirm the selected paper in Print Options if the printer lists multiple sizes.
 If the action is missing, swipe across the apps in the share sheet and open **More**.
 
@@ -35,7 +38,7 @@ node ShareResources/Fixtures/serve.mjs
 ```
 
 Run the integration test against a booted iPhone simulator.
-The test opens the local fixture in Safari, activates the share extension, and cancels Print Options before submitting a job.
+The test opens the local Safari fixture, checks that the preview changes with fit and stock, verifies that the fit preference persists, and cancels Print Options before submitting a job.
 
 ```sh
 xcodebuild -project LabelPrint.xcodeproj -scheme LabelPrint \

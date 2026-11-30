@@ -16,6 +16,7 @@ struct LabelPreview: View {
     let onCancel: () -> Void
     let onPrint: (Data, LabelStock, @escaping (PrintOutcome) -> Void) -> Void
 
+    @AppStorage("fitToLabel") private var fitToLabel = true
     @State private var stock: LabelStock = .mm40x30
     @State private var input: SafariLabelInput?
     @State private var preview: PreparedLabel?
@@ -24,7 +25,17 @@ struct LabelPreview: View {
     @State private var errorMessage: String?
     @State private var printError: String?
 
+    private var renderOptions: RenderOptions {
+        RenderOptions(stock: stock, fitToLabel: fitToLabel)
+    }
+
+    private var currentPreview: PreparedLabel? {
+        guard !isLoading, errorMessage == nil, preview?.options == renderOptions else { return nil }
+        return preview
+    }
+
     var body: some View {
+        let options = renderOptions
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
@@ -38,10 +49,22 @@ struct LabelPreview: View {
                             }
                             .pickerStyle(.menu)
                             .controlSize(.large)
+                            .accessibilityIdentifier("labelStock")
                             .disabled(isPresentingPrint)
                             Text("Match the size of the labels loaded in your printer.")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
+                            if input?.supportsFitToLabel == true {
+                                Toggle("Fit to label", isOn: $fitToLabel)
+                                    .accessibilityIdentifier("fitToLabel")
+                                    .accessibilityHint("Trims blank margins around label images.")
+                                    .disabled(isPresentingPrint)
+                                    .padding(.top, 8)
+                                Text("Trims blank margins around label images.")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityHidden(true)
+                            }
                         }
                     }
                 }
@@ -66,7 +89,7 @@ struct LabelPreview: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .accessibilityIdentifier("choosePrinter")
-                .disabled(preview?.stock != stock || isLoading || isPresentingPrint || errorMessage != nil)
+                .disabled(currentPreview == nil || isPresentingPrint)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
                 .frame(maxWidth: .infinity)
@@ -81,12 +104,14 @@ struct LabelPreview: View {
                 Text(printError ?? "")
             }
         }
-        .task(id: stock) { await prepareLabel(stock: stock) }
+        .task(id: options) { await prepareLabel(options: options) }
     }
 
     @ViewBuilder
     private var previewArea: some View {
-        if let preview, preview.stock == stock, !isLoading {
+        if let preview = currentPreview {
+            let paper = preview.options.stock.pageBounds.size
+            let aspectRatio = paper.width / paper.height
             VStack(alignment: .leading, spacing: 12) {
                 Text("Label preview")
                     .font(.headline)
@@ -99,13 +124,14 @@ struct LabelPreview: View {
                 }
                 Image(uiImage: preview.thumbnail)
                     .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: 320, maxHeight: 280)
+                    .aspectRatio(aspectRatio, contentMode: .fit)
+                    .frame(maxWidth: min(320, 280 * aspectRatio))
                     .background(.white)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                     .shadow(color: .black.opacity(0.14), radius: 9, y: 4)
                     .frame(maxWidth: .infinity)
                     .accessibilityLabel("Preview of the label to print")
+                    .accessibilityIdentifier("labelImage")
             }
         } else if let errorMessage {
             ContentUnavailableView("Label unavailable", systemImage: "tag.slash", description: Text(errorMessage))
@@ -116,7 +142,7 @@ struct LabelPreview: View {
     }
 
     @MainActor
-    private func prepareLabel(stock: LabelStock) async {
+    private func prepareLabel(options: RenderOptions) async {
         isLoading = true
         errorMessage = nil
         defer {
@@ -132,7 +158,9 @@ struct LabelPreview: View {
                 input = captured
                 Self.logger.info("Share input received: \(captured.kind.rawValue, privacy: .public)")
             }
-            let pdf = try await LabelRenderer.makePDF(from: captured, stock: stock)
+            let pdf = try await LabelRenderer.makePDF(
+                from: captured, stock: options.stock, fitWhitespace: options.fitToLabel
+            )
             try Task.checkCancellation()
             guard let document = PDFDocument(data: pdf), let page = document.page(at: 0) else {
                 Self.logger.error("PDF preview unavailable")
@@ -140,8 +168,12 @@ struct LabelPreview: View {
                 return
             }
             let thumbnail = page.thumbnail(of: CGSize(width: 640, height: 560), for: .mediaBox)
-            preview = PreparedLabel(pdf: pdf, thumbnail: thumbnail, stock: stock, pageCount: document.pageCount)
-            Self.logger.info("Label PDF ready")
+            preview = PreparedLabel(pdf: pdf, thumbnail: thumbnail, options: options, pageCount: document.pageCount)
+            if captured.supportsFitToLabel {
+                Self.logger.info("Label PDF ready: fit-to-label=\(options.fitToLabel, privacy: .public)")
+            } else {
+                Self.logger.info("Label PDF ready")
+            }
         } catch {
             guard !Task.isCancelled else { return }
             if input == nil {
@@ -155,9 +187,9 @@ struct LabelPreview: View {
     }
 
     private func printLabel() {
-        guard let preview, preview.stock == stock, !isPresentingPrint else { return }
+        guard let preview = currentPreview, !isPresentingPrint else { return }
         isPresentingPrint = true
-        onPrint(preview.pdf, preview.stock) { outcome in
+        onPrint(preview.pdf, preview.options.stock) { outcome in
             isPresentingPrint = false
             switch outcome {
             case .unavailable:
@@ -174,10 +206,15 @@ struct LabelPreview: View {
         }
     }
 
+    private struct RenderOptions: Equatable {
+        let stock: LabelStock
+        let fitToLabel: Bool
+    }
+
     private struct PreparedLabel {
         let pdf: Data
         let thumbnail: UIImage
-        let stock: LabelStock
+        let options: RenderOptions
         let pageCount: Int
     }
 }
