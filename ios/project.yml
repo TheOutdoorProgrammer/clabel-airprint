@@ -5,8 +5,8 @@ options:
     iOS: "17.0"
 settings:
   base:
-    MARKETING_VERSION: "1.1.0"
-    CURRENT_PROJECT_VERSION: "3"
+    MARKETING_VERSION: "1.2.0"
+    CURRENT_PROJECT_VERSION: "4"
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1,2"
 targets:
@@ -18,6 +18,9 @@ targets:
         excludes:
           - Info.plist
       - path: build/Assets.xcassets
+      - path: Shared/LabelStock.swift
+      - path: Shared/LabelPrintPresenter.swift
+      - path: Shared/TextLabelRenderer.swift
     settings:
       base:
         INFOPLIST_FILE: App/Info.plist
@@ -40,6 +43,8 @@ targets:
       - path: ShareExtension/PrivacyInfo.xcprivacy
         buildPhase: resources
       - path: Shared
+        excludes:
+          - TextLabelRenderer.swift
       - path: ShareResources
         buildPhase: resources
         excludes:

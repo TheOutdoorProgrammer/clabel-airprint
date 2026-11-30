@@ -1,6 +1,6 @@
 # clabel-airprint
 
-The [Print Label iOS companion](ios/README.md) shares Homebox labels to the native AirPrint dialog.
+The [Print Label iOS companion](ios/README.md) prints typed text and Homebox labels through the native AirPrint dialog.
 
 Print to a USB-connected Clabel CT221B from the iPhone or iPad print menu.
 CUPS converts the job to CUPS Raster, the Clabel filter converts the raster to printer commands, and Avahi announces the queue on the LAN.

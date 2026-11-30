@@ -1,6 +1,16 @@
 # Print Label for iOS
 
-Print a Homebox inventory label from Safari using the native AirPrint dialog.
+Type a label in the app or print a Homebox inventory label from Safari using the native AirPrint dialog.
+
+## Type a label
+
+Open **Print Label**, enter one or more lines of text, and choose the stock loaded in your printer.
+The preview updates as you type and uses the same stock-sized PDF as the print job.
+Tap **Print Label** to open Print Options.
+Closing Print Options returns you to your draft.
+Drafts stay in memory for the current session.
+
+## Print from Safari
 
 Open the item’s label in Homebox and tap **Share → Print Label**.
 Choose the stock loaded in your printer, check the preview, and tap **Choose Printer**.
@@ -33,7 +43,7 @@ xcodebuild -project LabelPrint.xcodeproj -scheme LabelPrint \
 The `LabelPrint` scheme embeds `LabelPrintShare`.
 Select a signing team in Xcode when running on a physical device.
 
-## Safari integration test
+## iOS integration tests
 
 In one terminal, use Node.js to serve the synthetic Homebox fixture from this directory.
 
@@ -42,8 +52,9 @@ node ShareResources/Fixtures/serve.mjs
 ```
 
 Run the integration test against a booted iPhone simulator.
-The tests open local Safari fixtures, check all four combinations of fit and rearrangement, verify that preferences persist, and confirm that an ambiguous image keeps its original layout.
-They also verify the stock picker and cancel Print Options before submitting a job.
+The app test types a draft, changes stock, opens Print Options, and checks that the draft survives cancellation.
+The Safari tests check layout switches, preference persistence, and fallback using local fixtures.
+The tests cancel Print Options before submitting a job.
 
 ```sh
 xcodebuild -project LabelPrint.xcodeproj -scheme LabelPrint \

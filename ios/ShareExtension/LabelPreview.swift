@@ -2,13 +2,6 @@ import PDFKit
 import OSLog
 import SwiftUI
 
-enum PrintOutcome {
-    case submitted
-    case cancelled
-    case unavailable
-    case failed
-}
-
 struct LabelPreview: View {
     private static let logger = Logger(subsystem: "com.nerdswhofish.labelprint", category: "share")
 

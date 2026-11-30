@@ -1,11 +1,12 @@
 import SwiftUI
 import UIKit
 
-final class ShareViewController: UIViewController, UIPrintInteractionControllerDelegate {
-    private var selectedPageSize = CGSize.zero
+final class ShareViewController: UIViewController {
+    private let printPresenter = LabelPrintPresenter()
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        printPresenter.parent = self
         let items = extensionContext?.inputItems.compactMap { $0 as? NSExtensionItem } ?? []
         let preview = LabelPreview(
             items: items,
@@ -13,7 +14,12 @@ final class ShareViewController: UIViewController, UIPrintInteractionControllerD
                 self?.extensionContext?.completeRequest(returningItems: [])
             },
             onPrint: { [weak self] pdf, stock, completion in
-                self?.presentPrintDialog(pdf: pdf, stock: stock, completion: completion)
+                self?.printPresenter.present(pdf: pdf, stock: stock, jobName: "Inventory label") { outcome in
+                    completion(outcome)
+                    if case .submitted = outcome {
+                        self?.extensionContext?.completeRequest(returningItems: [])
+                    }
+                }
             }
         )
         let hosting = UIHostingController(rootView: preview)
@@ -27,67 +33,5 @@ final class ShareViewController: UIViewController, UIPrintInteractionControllerD
             hosting.view.trailingAnchor.constraint(equalTo: view.trailingAnchor)
         ])
         hosting.didMove(toParent: self)
-    }
-
-    private func presentPrintDialog(
-        pdf: Data,
-        stock: LabelStock,
-        completion: @escaping (PrintOutcome) -> Void
-    ) {
-        guard UIPrintInteractionController.isPrintingAvailable, UIPrintInteractionController.canPrint(pdf) else {
-            completion(.unavailable)
-            return
-        }
-
-        selectedPageSize = stock.pageBounds.size
-        let printInfo = UIPrintInfo(dictionary: nil)
-        printInfo.jobName = "Inventory label"
-        printInfo.outputType = .grayscale
-        printInfo.duplex = .none
-        printInfo.orientation = selectedPageSize.width > selectedPageSize.height ? .landscape : .portrait
-
-        let controller = UIPrintInteractionController.shared
-        controller.delegate = self
-        controller.printInfo = printInfo
-        controller.printingItem = pdf
-        controller.showsPaperSelectionForLoadedPapers = true
-        controller.showsPaperOrientation = false
-        let finished: UIPrintInteractionController.CompletionHandler = { [weak self] controller, completed, error in
-            self?.releasePrintJob(controller)
-            if error != nil {
-                completion(.failed)
-            } else if completed {
-                completion(.submitted)
-                self?.extensionContext?.completeRequest(returningItems: [])
-            } else {
-                completion(.cancelled)
-            }
-        }
-        // The anchor gives PrintKit the extension's hosted window scene.
-        let anchor = CGRect(x: view.bounds.midX, y: view.bounds.maxY - 30, width: 1, height: 1)
-        let presented = controller.present(from: anchor, in: view, animated: true, completionHandler: finished)
-        if !presented {
-            releasePrintJob(controller)
-            completion(.unavailable)
-        }
-    }
-
-    private func releasePrintJob(_ controller: UIPrintInteractionController) {
-        controller.printingItem = nil
-        controller.printInfo = nil
-        controller.delegate = nil
-    }
-
-    func printInteractionControllerParentViewController(
-        _ printInteractionController: UIPrintInteractionController
-    ) -> UIViewController? {
-        self
-    }
-
-    func printInteractionController(
-        _ printInteractionController: UIPrintInteractionController,
-        choosePaper paperList: [UIPrintPaper]
-    ) -> UIPrintPaper {
-        UIPrintPaper.bestPaper(forPageSize: selectedPageSize, withPapersFrom: paperList)
     }
 }
