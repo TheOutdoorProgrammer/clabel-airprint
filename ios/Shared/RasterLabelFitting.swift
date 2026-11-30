@@ -43,12 +43,8 @@ enum RasterLabelFitting {
     }
 
     private static func protectedQRBounds(for image: CGImage, pixels: InkBitmap, context: CIContext) -> CGRect? {
-        guard let detector = CIDetector(ofType: CIDetectorTypeQRCode, context: context, options: [
-            CIDetectorAccuracy: CIDetectorAccuracyHigh
-        ]) else { return .null }
-        let codes = detector.features(in: CIImage(cgImage: image)).compactMap { $0 as? CIQRCodeFeature }
         var area = CGRect.null
-        for code in codes {
+        for code in qrCodes(in: image, context: context) {
             guard let version = code.symbolDescriptor?.symbolVersion, (1...40).contains(version) else { return nil }
             let box = CGRect(x: code.bounds.minX, y: pixels.frame.height - code.bounds.maxY,
                              width: code.bounds.width, height: code.bounds.height)
@@ -63,7 +59,14 @@ enum RasterLabelFitting {
         return area
     }
 
-    private struct InkBitmap {
+    static func qrCodes(in image: CGImage, context: CIContext) -> [CIQRCodeFeature] {
+        let detector = CIDetector(ofType: CIDetectorTypeQRCode, context: context, options: [
+            CIDetectorAccuracy: CIDetectorAccuracyHigh
+        ])
+        return detector?.features(in: CIImage(cgImage: image)).compactMap { $0 as? CIQRCodeFeature } ?? []
+    }
+
+    struct InkBitmap {
         private let context: CGContext
         private let data: UnsafePointer<UInt8>
 
@@ -91,13 +94,15 @@ enum RasterLabelFitting {
             return min(data[offset], data[offset + 1], data[offset + 2]) < 250
         }
 
-        func bounds() -> CGRect? {
+        func bounds(in region: CGRect? = nil) -> CGRect? {
+            let area = region?.integral.intersection(frame) ?? frame
+            guard !area.isEmpty else { return nil }
             var left = context.width
             var right = -1
             var top = context.height
             var bottom = -1
-            for row in 0..<context.height {
-                for column in 0..<context.width where hasInk(column: column, row: row) {
+            for row in Int(area.minY)..<Int(area.maxY) {
+                for column in Int(area.minX)..<Int(area.maxX) where hasInk(column: column, row: row) {
                     left = min(left, column)
                     right = max(right, column)
                     top = min(top, row)
@@ -106,6 +111,22 @@ enum RasterLabelFitting {
             }
             guard right >= left else { return nil }
             return CGRect(x: left, y: top, width: right - left + 1, height: bottom - top + 1)
+        }
+
+        func textBands(in area: CGRect, mergeGap: CGFloat) -> [CGRect] {
+            let area = area.integral.intersection(frame)
+            guard !area.isEmpty else { return [] }
+            var bands: [CGRect] = []
+            for row in Int(area.minY)..<Int(area.maxY) {
+                let stripe = CGRect(x: area.minX, y: CGFloat(row), width: area.width, height: 1)
+                guard let ink = bounds(in: stripe) else { continue }
+                if let last = bands.last, ink.minY - last.maxY <= mergeGap {
+                    bands[bands.count - 1] = last.union(ink)
+                } else {
+                    bands.append(ink)
+                }
+            }
+            return bands
         }
 
         func containsInk(between outer: CGRect, and inner: CGRect) -> Bool {

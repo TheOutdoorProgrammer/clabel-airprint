@@ -23,6 +23,8 @@ struct RenderCheck {
             try check(imported.page(at: 0)?.string?.contains("000-042") == true)
             try check(!SafariLabelInput.media([.pdf(data)]).supportsFitToLabel)
             try check(SafariLabelInput.media([.pdf(data), .image(Data())]).supportsFitToLabel)
+            try check(!SafariLabelInput.media([.pdf(data)]).supportsRearrange)
+            try await verifyCardStack(input, stock: stock)
         }
 
         let syntheticImage = UIGraphicsImageRenderer(size: CGSize(width: 30, height: 20)).pngData { context in
@@ -104,13 +106,18 @@ struct RenderCheck {
     }
 
     @MainActor
-    private static func rasterLabel(_ source: Data, stock: LabelStock, fit: Bool) async throws -> RenderedLabel {
-        let pdf = try await LabelRenderer.makePDF(from: .previewImage(source), stock: stock, fitWhitespace: fit)
-        let document = try document(pdf, stock: stock, pages: 1)
+    private static func rasterLabel(
+        _ source: Data, stock: LabelStock, fit: Bool, rearrange: Bool = false
+    ) async throws -> RenderedLabel {
+        let prepared = try await LabelRenderer.preparePDF(
+            from: .previewImage(source), stock: stock, fitWhitespace: fit, rearrange: rearrange
+        )
+        let document = try document(prepared.data, stock: stock, pages: 1)
         guard let page = document.page(at: 0) else { throw CheckFailed.failed }
         let raster = rasterized(page, stock: stock)
         guard let png = raster.pngData() else { throw CheckFailed.failed }
-        return RenderedLabel(pdf: pdf, png: png, codes: try codes(in: raster))
+        return RenderedLabel(pdf: prepared.data, png: png, codes: try codes(in: raster),
+                             rearranged: prepared.rearrangedPageCount == 1)
     }
 
     @MainActor
@@ -122,6 +129,20 @@ struct RenderCheck {
         try check(original.codes.map(\.messageString) == [target])
         try check(fitted.codes.map(\.messageString) == [target])
         try check((fitted.codes.first?.bounds.width ?? 0) > (original.codes.first?.bounds.width ?? 0) * 1.15)
+        for size in LabelStock.allCases {
+            try await verifyFourModes(sample, stock: size)
+        }
+        try await verifyMixedMedia(sample, stock: stock, sourcePDF: original.pdf, expectedPNG: original.png)
+        let edge = try syntheticRaster(codeX: 0)
+        let fittedEdge = try await rasterLabel(edge, stock: stock, fit: true, rearrange: true)
+        try check(fittedEdge.rearranged && fittedEdge.codes.map(\.messageString) == [target])
+        let multiple = try syntheticRaster(twoCodes: true)
+        let unchanged = try await rasterLabel(multiple, stock: stock, fit: true)
+        let declined = try await rasterLabel(multiple, stock: stock, fit: true, rearrange: true)
+        try check(!declined.rearranged && declined.png == unchanged.png)
+        let angled = try syntheticRaster(codeAngle: .pi / 12)
+        let angledResult = try await rasterLabel(angled, stock: stock, fit: false, rearrange: true)
+        try check(!angledResult.rearranged && angledResult.codes.map(\.messageString) == [target])
 
         let blankFormat = UIGraphicsImageRendererFormat()
         blankFormat.scale = 1
@@ -130,6 +151,8 @@ struct RenderCheck {
         let blankOriginal = try await rasterLabel(blank, stock: stock, fit: false)
         let blankFitted = try await rasterLabel(blank, stock: stock, fit: true)
         try check(blankOriginal.png == blankFitted.png)
+        let blankStacked = try await rasterLabel(blank, stock: stock, fit: true, rearrange: true)
+        try check(!blankStacked.rearranged && blankStacked.png == blankFitted.png)
         try verifyAsymmetricInk(stock: stock)
 
         let cancelled = Task { try await LabelRenderer.makePDF(from: .previewImage(sample), stock: stock) }
@@ -140,6 +163,55 @@ struct RenderCheck {
         } catch is CancellationError {
             // Cancelled preview work must not return a stale PDF.
         }
+    }
+
+    @MainActor
+    private static func verifyFourModes(_ sample: Data, stock: LabelStock) async throws {
+        for fit in [false, true] {
+            for rearrange in [false, true] {
+                let label = try await rasterLabel(sample, stock: stock, fit: fit, rearrange: rearrange)
+                try check(label.rearranged == rearrange)
+                try check(label.codes.map(\.messageString) == [target])
+                let measures = try measure(label, stacked: rearrange)
+                try check(measures.lines.count == 2 && measures.lines.allSatisfy { $0 > 0 })
+            }
+        }
+    }
+
+    @MainActor
+    private static func verifyCardStack(_ input: SafariLabelInput, stock: LabelStock) async throws {
+        for fit in [false, true] {
+            let stacked = try await LabelRenderer.preparePDF(from: input, stock: stock,
+                                                             fitWhitespace: fit, rearrange: true)
+            try check(stacked.rearrangedPageCount == 2)
+            let pdf = try document(stacked.data, stock: stock, pages: 2)
+            guard let page = pdf.page(at: 0) else { throw CheckFailed.failed }
+            let text = page.string ?? ""
+            for line in ["000-042", "HomeBox", "Sample box", "Supply shelf"] {
+                try check(text.contains(line))
+            }
+            try check(codes(in: rasterized(page, stock: stock)).map(\.messageString) == [target])
+        }
+    }
+}
+
+extension RenderCheck {
+    @MainActor
+    private static func verifyMixedMedia(
+        _ sample: Data, stock: LabelStock, sourcePDF: Data, expectedPNG: Data
+    ) async throws {
+        let input = SafariLabelInput.media([.pdf(sourcePDF), .image(sample)])
+        try check(input.supportsRearrange)
+        let stacked = try await LabelRenderer.preparePDF(from: input, stock: stock, rearrange: true)
+        try check(stacked.rearrangedPageCount == 1)
+        let pdf = try document(stacked.data, stock: stock, pages: 2)
+        guard let original = pdf.page(at: 0), let rearranged = pdf.page(at: 1) else { throw CheckFailed.failed }
+        let untouched = try await LabelRenderer.makePDF(from: .media([.pdf(sourcePDF)]), stock: stock)
+        let referenceDocument = try document(untouched, stock: stock, pages: 1)
+        guard let reference = referenceDocument.page(at: 0) else { throw CheckFailed.failed }
+        try check(rasterized(original, stock: stock).pngData() == rasterized(reference, stock: stock).pngData())
+        try check(rasterized(rearranged, stock: stock).pngData() != expectedPNG)
+        try check(codes(in: rasterized(rearranged, stock: stock)).map(\.messageString) == [target])
     }
 
     @MainActor
@@ -193,7 +265,8 @@ struct RenderCheck {
     }
 
     @MainActor
-    private static func syntheticRaster() throws -> Data {
+    private static func syntheticRaster(codeX: CGFloat = 27, twoCodes: Bool = false, codeAngle: CGFloat = 0)
+        throws -> Data {
         let context = CIContext(options: [.useSoftwareRenderer: true])
         guard let filter = CIFilter(name: "CIQRCodeGenerator") else { throw CheckFailed.failed }
         filter.setValue(Data(target.utf8), forKey: "inputMessage")
@@ -205,7 +278,14 @@ struct RenderCheck {
         let size = CGSize(width: 526, height: 225)
         return UIGraphicsImageRenderer(size: size, format: format).pngData { context in
             context.cgContext.interpolationQuality = .none
-            UIImage(cgImage: bitmap).draw(in: CGRect(x: 27, y: 38, width: 135, height: 135))
+            context.cgContext.saveGState()
+            context.cgContext.translateBy(x: codeX + 67.5, y: 38 + 67.5)
+            context.cgContext.rotate(by: codeAngle)
+            UIImage(cgImage: bitmap).draw(in: CGRect(x: -67.5, y: -67.5, width: 135, height: 135))
+            context.cgContext.restoreGState()
+            if twoCodes {
+                UIImage(cgImage: bitmap).draw(in: CGRect(x: 380, y: 35, width: 135, height: 135))
+            }
             context.cgContext.setFillColor(UIColor.black.cgColor)
             context.cgContext.fill(CGRect(x: 197, y: 77, width: 124, height: 13))
             context.cgContext.setFillColor(UIColor(white: 0.96, alpha: 1).cgColor)
@@ -218,22 +298,38 @@ struct RenderCheck {
         let source = try Data(contentsOf: URL(fileURLWithPath: inputPath))
         let directory = URL(fileURLWithPath: outputPath, isDirectory: true)
         let stock = LabelStock.mm40x30
+        let modes = [("original", false, false), ("fit", true, false),
+                     ("rearrange", false, true), ("rearrange-fit", true, true)]
         let original = try await rasterLabel(source, stock: stock, fit: false)
-        let fitted = try await rasterLabel(source, stock: stock, fit: true)
         try check(original.codes.count == 1)
-        try check(original.codes.map(\.messageString) == fitted.codes.map(\.messageString))
-        try check((fitted.codes.first?.bounds.width ?? 0) > (original.codes.first?.bounds.width ?? 0))
-        try original.pdf.write(to: directory.appendingPathComponent("before-40x30.pdf"))
-        try fitted.pdf.write(to: directory.appendingPathComponent("after-40x30.pdf"))
-        try original.png.write(to: directory.appendingPathComponent("before-40x30-203dpi.png"))
-        try fitted.png.write(to: directory.appendingPathComponent("after-40x30-203dpi.png"))
-        print("Supplied image rendered at 203 dpi. Both versions decoded the same QR.")
+        for (name, fit, rearrange) in modes {
+            let label = try await rasterLabel(source, stock: stock, fit: fit, rearrange: rearrange)
+            try check(label.rearranged == rearrange)
+            try check(label.codes.map(\.messageString) == original.codes.map(\.messageString))
+            let metrics = try measure(label, stacked: rearrange)
+            print("\(name) at 203 dpi: QR \(metrics.qr) dots, text line heights \(metrics.lines) dots")
+            try label.pdf.write(to: directory.appendingPathComponent("\(name)-40x30.pdf"))
+            try label.png.write(to: directory.appendingPathComponent("\(name)-40x30-203dpi.png"))
+        }
+    }
+
+    private static func measure(_ label: RenderedLabel, stacked: Bool) throws -> (qr: Int, lines: [Int]) {
+        guard let code = label.codes.first, let image = UIImage(data: label.png)?.cgImage,
+              let pixels = RasterLabelFitting.InkBitmap(image) else { throw CheckFailed.failed }
+        let maximumX = ceil(code.bounds.maxX) + 2
+        let bottom = ceil(pixels.frame.height - code.bounds.minY) + 2
+        let text = stacked
+            ? CGRect(x: 0, y: bottom, width: pixels.frame.width, height: pixels.frame.height - bottom)
+            : CGRect(x: maximumX, y: 0, width: pixels.frame.width - maximumX, height: pixels.frame.height)
+        let lines = pixels.textBands(in: text, mergeGap: 2).map { Int($0.height) }
+        return (Int(code.bounds.width.rounded()), lines)
     }
 
     private struct RenderedLabel {
         let pdf: Data
         let png: Data
         let codes: [CIQRCodeFeature]
+        let rearranged: Bool
     }
 
     private static func check(_ succeeded: Bool, line: UInt = #line) throws {

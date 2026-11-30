@@ -54,6 +54,11 @@ enum SafariLabelInput: Sendable {
         }
     }
 
+    var supportsRearrange: Bool {
+        if case .cards = self { return true }
+        return supportsFitToLabel
+    }
+
     case media([Media])
     case previewImage(Data)
     case cards([Card])
