@@ -13,8 +13,8 @@ final class SafariShareTests: XCTestCase {
 
         let preview = safari.staticTexts["labelPreview"]
         XCTAssertTrue(preview.waitForExistence(timeout: 15), safari.debugDescription)
-        verifyFitPreference(in: safari)
         verifyStockChange(in: safari)
+        verifyLayoutPreferences(in: safari)
         let choosePrinter = safari.buttons["choosePrinter"]
         XCTAssertTrue(choosePrinter.isHittable)
         capture(safari, name: "Label preview")
@@ -34,24 +34,33 @@ final class SafariShareTests: XCTestCase {
         XCTAssertTrue(cancel.waitForExistence(timeout: 5) && cancel.isHittable, safari.debugDescription)
         cancel.tap()
         XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        safari.navigationBars["Print Label"].buttons["Cancel"].tap()
     }
 
-    private func verifyFitPreference(in safari: XCUIApplication) {
+    private func verifyLayoutPreferences(in safari: XCUIApplication) {
         let fit = safari.switches["fitToLabel"]
+        let rearrange = safari.switches["rearrangeLabel"]
+        let fallback = safari.staticTexts["rearrangeStatus"]
         let image = safari.images["labelImage"]
         XCTAssertTrue(fit.waitForExistence(timeout: 5), safari.debugDescription)
-        if fit.value as? String == "0" {
-            fit.tap()
-        }
-        XCTAssertEqual(fit.value as? String, "1")
-        XCTAssertTrue(image.waitForExistence(timeout: 5))
-        let fitted = image.screenshot().pngRepresentation
+        XCTAssertTrue(rearrange.waitForExistence(timeout: 5))
+        setSwitch(fit, on: true)
+        setSwitch(rearrange, on: false)
+        let fitted = previewPixels(image)
+        setSwitch(fit, on: false)
+        let original = previewPixels(image)
+        XCTAssertNotEqual(fitted, original, "Fit to label should enlarge the source artwork.")
+        setSwitch(rearrange, on: true)
+        let rearranged = previewPixels(image)
+        XCTAssertFalse(fallback.exists)
+        setSwitch(fit, on: true)
+        let fittedAndRearranged = previewPixels(image)
+        XCTAssertFalse(fallback.exists)
+        XCTAssertNotEqual(rearranged, fittedAndRearranged, "Fit should also affect the stacked artwork.")
+        XCTAssertEqual(Set([fitted, original, rearranged, fittedAndRearranged]).count, 4)
+        capture(safari, name: "QR above text")
 
-        fit.tap()
-        XCTAssertEqual(fit.value as? String, "0")
-        XCTAssertTrue(image.waitForExistence(timeout: 5))
-        XCTAssertNotEqual(fitted, image.screenshot().pngRepresentation)
-
+        setSwitch(fit, on: false)
         safari.navigationBars["Print Label"].buttons["Cancel"].tap()
         if !safari.collectionViews["activityCollectionView"].exists {
             openShareSheet(in: safari)
@@ -59,8 +68,45 @@ final class SafariShareTests: XCTestCase {
         choosePrintLabel(in: safari)
         XCTAssertTrue(fit.waitForExistence(timeout: 10))
         XCTAssertEqual(fit.value as? String, "0")
-        fit.tap()
-        XCTAssertEqual(fit.value as? String, "1")
+        XCTAssertEqual(rearrange.value as? String, "1")
+        setSwitch(rearrange, on: false)
+        setSwitch(fit, on: true)
+    }
+
+    func testRearrangeKeepsAmbiguousLabelLayout() throws {
+        continueAfterFailure = false
+        XCUIApplication().launch()
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        let fixture = try XCTUnwrap(
+            URL(string: "http://127.0.0.1:8096/item/00112233-4455-6677-8899-aabbccddeeff?ambiguous")
+        )
+        safari.open(fixture)
+        openShareSheet(in: safari)
+        choosePrintLabel(in: safari)
+
+        let rearrange = safari.switches["rearrangeLabel"]
+        let image = safari.images["labelImage"]
+        XCTAssertTrue(rearrange.waitForExistence(timeout: 10))
+        setSwitch(rearrange, on: false)
+        let original = previewPixels(image)
+        setSwitch(rearrange, on: true)
+        let fallback = safari.staticTexts["rearrangeStatus"]
+        XCTAssertTrue(fallback.waitForExistence(timeout: 5), safari.debugDescription)
+        XCTAssertEqual(fallback.label, "Original layout kept for this label.")
+        XCTAssertEqual(original, previewPixels(image))
+        setSwitch(rearrange, on: false)
+        safari.navigationBars["Print Label"].buttons["Cancel"].tap()
+    }
+
+    private func setSwitch(_ element: XCUIElement, on isOn: Bool) {
+        let value = isOn ? "1" : "0"
+        if element.value as? String != value { element.tap() }
+        XCTAssertEqual(element.value as? String, value)
+    }
+
+    private func previewPixels(_ image: XCUIElement) -> Data {
+        XCTAssertTrue(image.waitForExistence(timeout: 5))
+        return image.screenshot().pngRepresentation
     }
 
     private func verifyStockChange(in safari: XCUIApplication) {

@@ -17,6 +17,7 @@ struct LabelPreview: View {
     let onPrint: (Data, LabelStock, @escaping (PrintOutcome) -> Void) -> Void
 
     @AppStorage("fitToLabel") private var fitToLabel = true
+    @AppStorage("rearrangeLabel") private var rearrangeLabel = false
     @State private var stock: LabelStock = .mm40x30
     @State private var input: SafariLabelInput?
     @State private var preview: PreparedLabel?
@@ -26,7 +27,7 @@ struct LabelPreview: View {
     @State private var printError: String?
 
     private var renderOptions: RenderOptions {
-        RenderOptions(stock: stock, fitToLabel: fitToLabel)
+        RenderOptions(stock: stock, fitToLabel: fitToLabel, rearrange: rearrangeLabel)
     }
 
     private var currentPreview: PreparedLabel? {
@@ -40,7 +41,7 @@ struct LabelPreview: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     previewArea
-                    if input != nil {
+                    if let input {
                         VStack(alignment: .leading, spacing: 8) {
                             Picker("Label stock", selection: $stock) {
                                 ForEach(LabelStock.allCases, id: \.self) { size in
@@ -54,16 +55,11 @@ struct LabelPreview: View {
                             Text("Match the size of the labels loaded in your printer.")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
-                            if input?.supportsFitToLabel == true {
-                                Toggle("Fit to label", isOn: $fitToLabel)
-                                    .accessibilityIdentifier("fitToLabel")
-                                    .accessibilityHint("Trims blank margins around label images.")
-                                    .disabled(isPresentingPrint)
-                                    .padding(.top, 8)
-                                Text("Trims blank margins around label images.")
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                                    .accessibilityHidden(true)
+                            if input.supportsFitToLabel || (rearrangeLabel && input.supportsRearrange) {
+                                fitOption(isImage: input.supportsFitToLabel)
+                            }
+                            if input.supportsRearrange {
+                                rearrangeOption
                             }
                         }
                     }
@@ -105,6 +101,52 @@ struct LabelPreview: View {
             }
         }
         .task(id: options) { await prepareLabel(options: options) }
+    }
+
+    private func fitOption(isImage: Bool) -> some View {
+        let explanation: LocalizedStringKey = isImage
+            ? "Trims blank margins around label images."
+            : "Enlarges the stacked QR code and text."
+        return VStack(alignment: .leading, spacing: 8) {
+            Toggle("Fit to label", isOn: $fitToLabel)
+                .accessibilityIdentifier("fitToLabel")
+                .accessibilityHint(Text(explanation))
+                .disabled(isPresentingPrint)
+            Text(explanation)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+        }
+        .padding(.top, 8)
+    }
+
+    private var rearrangeOption: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle("Rearrange", isOn: $rearrangeLabel)
+                .accessibilityIdentifier("rearrangeLabel")
+                .accessibilityHint("Moves the QR code above the label text.")
+                .disabled(isPresentingPrint)
+            Text("Moves the QR code above the label text.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            if let preview = currentPreview, preview.options.rearrange,
+               preview.rearrangedPageCount < preview.pageCount {
+                Group {
+                    if preview.pageCount == 1 {
+                        Text("Original layout kept for this label.")
+                    } else if preview.rearrangedPageCount == 0 {
+                        Text("Original layout kept for all labels.")
+                    } else {
+                        Text("\(preview.rearrangedPageCount) of \(preview.pageCount) rearranged. Others unchanged.")
+                    }
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("rearrangeStatus")
+            }
+        }
+        .padding(.top, 8)
     }
 
     @ViewBuilder
@@ -158,21 +200,27 @@ struct LabelPreview: View {
                 input = captured
                 Self.logger.info("Share input received: \(captured.kind.rawValue, privacy: .public)")
             }
-            let pdf = try await LabelRenderer.makePDF(
-                from: captured, stock: options.stock, fitWhitespace: options.fitToLabel
+            let result = try await LabelRenderer.preparePDF(
+                from: captured, stock: options.stock, fitWhitespace: options.fitToLabel, rearrange: options.rearrange
             )
             try Task.checkCancellation()
-            guard let document = PDFDocument(data: pdf), let page = document.page(at: 0) else {
+            guard let document = PDFDocument(data: result.data), let page = document.page(at: 0) else {
                 Self.logger.error("PDF preview unavailable")
                 errorMessage = "Reopen the label in Safari and try again."
                 return
             }
             let thumbnail = page.thumbnail(of: CGSize(width: 640, height: 560), for: .mediaBox)
-            preview = PreparedLabel(pdf: pdf, thumbnail: thumbnail, options: options, pageCount: document.pageCount)
-            if captured.supportsFitToLabel {
+            preview = PreparedLabel(
+                pdf: result.data, thumbnail: thumbnail, options: options,
+                pageCount: document.pageCount, rearrangedPageCount: result.rearrangedPageCount
+            )
+            if captured.supportsFitToLabel || (options.rearrange && captured.supportsRearrange) {
                 Self.logger.info("Label PDF ready: fit-to-label=\(options.fitToLabel, privacy: .public)")
             } else {
                 Self.logger.info("Label PDF ready")
+            }
+            if captured.supportsRearrange {
+                Self.logger.info("Label layout ready: rearrange=\(options.rearrange, privacy: .public)")
             }
         } catch {
             guard !Task.isCancelled else { return }
@@ -209,6 +257,7 @@ struct LabelPreview: View {
     private struct RenderOptions: Equatable {
         let stock: LabelStock
         let fitToLabel: Bool
+        let rearrange: Bool
     }
 
     private struct PreparedLabel {
@@ -216,5 +265,6 @@ struct LabelPreview: View {
         let thumbnail: UIImage
         let options: RenderOptions
         let pageCount: Int
+        let rearrangedPageCount: Int
     }
 }

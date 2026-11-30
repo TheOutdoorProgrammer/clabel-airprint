@@ -9,6 +9,10 @@ The extension also supports 50 × 30 mm and 50 × 80 mm.
 **Fit to label** trims blank margins from Homebox preview images and shared label images.
 It starts on, and the extension remembers your choice on this device.
 Turn it off to preserve the image’s original margins.
+Turn on **Rearrange** to move the QR code above the text on supported labels.
+This setting starts off and is remembered separately from **Fit to label**.
+On rearranged Homebox report labels, **Fit to label** can also enlarge the stacked QR code and text.
+PDF pages and images where the QR code and text cannot be separated keep their original layout.
 Confirm the selected paper in Print Options if the printer lists multiple sizes.
 If the action is missing, swipe across the apps in the share sheet and open **More**.
 
@@ -38,7 +42,8 @@ node ShareResources/Fixtures/serve.mjs
 ```
 
 Run the integration test against a booted iPhone simulator.
-The test opens the local Safari fixture, checks that the preview changes with fit and stock, verifies that the fit preference persists, and cancels Print Options before submitting a job.
+The tests open local Safari fixtures, check all four combinations of fit and rearrangement, verify that preferences persist, and confirm that an ambiguous image keeps its original layout.
+They also verify the stock picker and cancel Print Options before submitting a job.
 
 ```sh
 xcodebuild -project LabelPrint.xcodeproj -scheme LabelPrint \
